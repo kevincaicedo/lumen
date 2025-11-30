@@ -1,189 +1,48 @@
 <script lang="ts">
-    import {
-        createAutoScroller,
-        type AutoScroller,
-    } from "$lib/utils/autoScroll";
-    import { onMount } from "svelte";
+    import { getContext } from "svelte";
+    import { draggable } from "$lib/actions/draggable";
 
-    export let start: number = 0; // Start time in seconds
-    export let duration: number = 10; // Duration in seconds
-    export let pixelsPerSecond: number = 10;
-    export let minDuration: number = 1; // Minimum duration in seconds
-    export let color: string = "var(--color-primary)";
-    export let selected: boolean = false;
-    export let disabled: boolean = false;
+    import { SCROLL_CTX, type ScrollContext } from "./context";
 
-    $: left = start * pixelsPerSecond;
-    $: width = duration * pixelsPerSecond;
+    // Props (Svelte 5)
+    let {
+        start = $bindable(0),
+        selected = $bindable(false),
+        disabled = $bindable(false),
+        duration = $bindable(10),
+        pixelsPerSecond = 10,
+        color = "blue",
+        minDuration = 1,
+        children,
+    } = $props();
 
-    let isDragging = false;
-    let isResizingLeft = false;
-    let isResizingRight = false;
-    let startX = 0;
-    let startLeft = 0;
-    let startWidth = 0;
-    let rafId: number | null = null;
-    let autoScroller: AutoScroller | null = null;
-    let scrollContainer: HTMLElement | null = null;
-    let startScrollLeft = 0;
-    let currentMouseX = 0;
+    let dragging = $state(false);
+    // Context Injection (Decoupling)
+    const ctx = getContext<ScrollContext>(SCROLL_CTX);
+    // Reactive Container Reference
+    let scrollContainer = $state<HTMLElement | null>(null);
 
-    // Find the scrollable timeline container on mount
-    onMount(() => {
-        const itemElement = document.querySelector(".timeline-item");
-        if (itemElement) {
-            // Find the timeline-body container (scrollable parent)
-            scrollContainer = itemElement.closest(
-                ".timeline-body",
-            ) as HTMLElement;
-        }
+    // Sync container availability
+    $effect(() => {
+        if (!ctx) return;
+        scrollContainer = ctx.getContainer();
     });
 
-    function handleMouseDown(e: MouseEvent) {
-        if (disabled) return;
-        e.stopPropagation();
+    // We use $derived for the initial render and subsequent props updates
+    let left = $derived(start * pixelsPerSecond);
+    let width = $derived(duration * pixelsPerSecond);
 
-        isDragging = true;
-        startX = e.clientX;
-        currentMouseX = e.clientX; // Initialize to prevent jump
-        startLeft = left;
-        startScrollLeft = scrollContainer?.scrollLeft || 0;
-
-        initAutoScroller();
-
-        document.addEventListener("mousemove", handleMouseMove);
-        document.addEventListener("mouseup", handleMouseUp);
-        document.body.style.userSelect = "none";
-        document.body.style.cursor = "grabbing";
-
-        // Start continuous RAF loop
-        rafId = requestAnimationFrame(updateLoop);
+    // Sync Logic: DOM -> Svelte
+    // Only run this on Drag End to save resources
+    function handleDragEnd(detail: { x: number; width: number }) {
+        start = detail.x / pixelsPerSecond;
+        duration = detail.width / pixelsPerSecond;
+        dragging = false;
     }
 
-    function handleResizeLeftStart(e: MouseEvent) {
-        if (disabled) return;
-        e.stopPropagation();
-
-        isResizingLeft = true;
-        startX = e.clientX;
-        currentMouseX = e.clientX; // Initialize to prevent jump
-        startLeft = left;
-        startWidth = width;
-        startScrollLeft = scrollContainer?.scrollLeft || 0;
-
-        initAutoScroller();
-
-        document.addEventListener("mousemove", handleMouseMove);
-        document.addEventListener("mouseup", handleMouseUp);
-        document.body.style.userSelect = "none";
-        document.body.style.cursor = "ew-resize";
-
-        // Start continuous RAF loop
-        rafId = requestAnimationFrame(updateLoop);
-    }
-
-    function handleResizeRightStart(e: MouseEvent) {
-        if (disabled) return;
-        e.stopPropagation();
-
-        isResizingRight = true;
-        startX = e.clientX;
-        currentMouseX = e.clientX; // Initialize to prevent jump
-        startWidth = width;
-        startScrollLeft = scrollContainer?.scrollLeft || 0;
-
-        initAutoScroller();
-
-        document.addEventListener("mousemove", handleMouseMove);
-        document.addEventListener("mouseup", handleMouseUp);
-        document.body.style.userSelect = "none";
-        document.body.style.cursor = "ew-resize";
-
-        // Start continuous RAF loop
-        rafId = requestAnimationFrame(updateLoop);
-    }
-
-    function initAutoScroller() {
-        if (scrollContainer && !autoScroller) {
-            autoScroller = createAutoScroller({
-                container: scrollContainer,
-                edgeThreshold: 50,
-                maxScrollSpeed: 15,
-            });
-        }
-    }
-
-    function handleMouseMove(e: MouseEvent) {
-        if (!isDragging && !isResizingLeft && !isResizingRight) return;
-
-        // Store current mouse position
-        currentMouseX = e.clientX;
-
-        // Update auto-scroller with current mouse position
-        if (autoScroller) {
-            autoScroller.update(e.clientX);
-        }
-    }
-
-    function updateLoop() {
-        if (!isDragging && !isResizingLeft && !isResizingRight) {
-            rafId = null;
-            return;
-        }
-
-        const deltaX = currentMouseX - startX;
-        const currentScrollLeft = scrollContainer?.scrollLeft || 0;
-        const scrollDelta = currentScrollLeft - startScrollLeft;
-
-        if (isDragging) {
-            // Account for scroll delta to keep position in sync
-            const newLeft = startLeft + deltaX + scrollDelta;
-            start = Math.max(0, newLeft / pixelsPerSecond);
-        } else if (isResizingLeft) {
-            // Account for scroll delta when resizing left edge
-            const newLeft = startLeft + deltaX + scrollDelta;
-            const newWidth = startWidth - deltaX - scrollDelta;
-            const newDuration = newWidth / pixelsPerSecond;
-
-            if (newDuration >= minDuration) {
-                start = newLeft / pixelsPerSecond;
-                duration = newDuration;
-            }
-        } else if (isResizingRight) {
-            // Account for scroll delta to keep right edge under cursor
-            const newWidth = startWidth + deltaX + scrollDelta;
-            const newDuration = newWidth / pixelsPerSecond;
-
-            if (newDuration >= minDuration) {
-                duration = newDuration;
-            }
-        }
-
-        // Continue loop
-        rafId = requestAnimationFrame(updateLoop);
-    }
-
-    function handleMouseUp() {
-        isDragging = false;
-        isResizingLeft = false;
-        isResizingRight = false;
-
-        // Stop auto-scrolling
-        if (autoScroller) {
-            autoScroller.stop();
-            autoScroller = null;
-        }
-
-        // Cancel RAF loop
-        if (rafId !== null) {
-            cancelAnimationFrame(rafId);
-            rafId = null;
-        }
-
-        document.removeEventListener("mousemove", handleMouseMove);
-        document.removeEventListener("mouseup", handleMouseUp);
-        document.body.style.userSelect = "";
-        document.body.style.cursor = "";
+    // Optional: Real-time feedback (e.g., snapping lines)
+    function handleDragStart(detail: { x: number; width: number }) {
+        dragging = true;
     }
 </script>
 
@@ -191,33 +50,28 @@
     class="timeline-item"
     class:selected
     class:disabled
-    class:dragging={isDragging}
+    class:dragging
+    role="button"
+    tabindex="0"
+    aria-label="Timeline Clip"
     style:left="{left}px"
     style:width="{width}px"
-    style:--item-color={color}
-    role="button"
-    tabindex={disabled ? -1 : 0}
-    on:mousedown={handleMouseDown}
+    style:background-color={color}
+    use:draggable={{
+        container: scrollContainer,
+        enabled: !disabled,
+        leftClass: "timeline-item-left",
+        rightClass: "timeline-item-right",
+        minWidth: minDuration * pixelsPerSecond,
+        onDragStart: handleDragStart,
+        onDragEnd: handleDragEnd,
+    }}
 >
-    <div
-        class="resize-handle left"
-        on:mousedown={handleResizeLeftStart}
-        role="button"
-        tabindex="-1"
-        aria-label="Resize left"
-    ></div>
-
-    <div class="item-content">
-        <slot />
+    <div class="resize-handle left" aria-hidden="true"></div>
+    <div class="content">
+        {@render children()}
     </div>
-
-    <div
-        class="resize-handle right"
-        on:mousedown={handleResizeRightStart}
-        role="button"
-        tabindex="-1"
-        aria-label="Resize right"
-    ></div>
+    <div class="resize-handle right" aria-hidden="true"></div>
 </div>
 
 <style>
@@ -254,7 +108,7 @@
         cursor: not-allowed;
     }
 
-    .item-content {
+    .content {
         width: 100%;
         height: 100%;
         pointer-events: none;
